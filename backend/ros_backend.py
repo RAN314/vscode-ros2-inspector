@@ -70,6 +70,8 @@ class PanelBackend(Node):
         self.taps = {}  # 话题名 -> TopicTap
         self.handlers = {
             'list_topics': self.list_topics,
+            'list_nodes': self.list_nodes,
+            'node_info': self.node_info,
             'subscribe': self.subscribe,
             'unsubscribe': self.unsubscribe,
         }
@@ -112,6 +114,28 @@ class PanelBackend(Node):
         return [{'name': name, 'types': types}
                 for name, types in self.get_topic_names_and_types()]
 
+    def list_nodes(self, _req):
+        return [{'name': name, 'namespace': ns, 'full_name': join_name(ns, name)}
+                for name, ns in self.visible_nodes()]
+
+    def node_info(self, req):
+        name, ns = req['name'], req['namespace']
+
+        def pack(pairs):
+            return [{'name': n, 'types': t} for n, t in pairs]
+
+        return {
+            'publishers': pack(self.get_publisher_names_and_types_by_node(name, ns)),
+            'subscribers': pack(self.get_subscriber_names_and_types_by_node(name, ns)),
+            'services': pack(self.get_service_names_and_types_by_node(name, ns)),
+        }
+
+    def visible_nodes(self):
+        """返回 (name, namespace) 列表，排除自身和 `_` 开头的隐藏节点（与 ros2 node list 一致）。"""
+        own = self.get_name()
+        return [(n, ns) for n, ns in self.get_node_names_and_namespaces()
+                if n != own and not n.startswith('_')]
+
     def subscribe(self, req):
         topic, msg_type = req['topic'], req['type']
         if topic not in self.taps:
@@ -129,12 +153,14 @@ class PanelBackend(Node):
         return True
 
     def push_status(self):
-        own = self.get_name()
-        nodes = [n for n, _ in self.get_node_names_and_namespaces() if n != own]
         send({'event': 'status',
               'domain_id': int(os.environ.get('ROS_DOMAIN_ID', '0')),
-              'node_count': len(nodes),
+              'node_count': len(self.visible_nodes()),
               'topic_count': len(self.get_topic_names_and_types())})
+
+
+def join_name(namespace: str, name: str) -> str:
+    return f'/{name}' if namespace == '/' else f'{namespace}/{name}'
 
 
 def send(obj):

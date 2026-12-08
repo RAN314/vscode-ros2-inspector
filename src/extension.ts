@@ -1,27 +1,41 @@
 import * as vscode from 'vscode';
 import { BackendClient, StatusEvent, TopicInfo } from './backendClient';
+import { GraphTreeProvider } from './graphTree';
 import { TopicPanel } from './topicPanel';
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel('ROS 2 Panel');
   const client = new BackendClient(context.extensionPath, log);
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  const tree = new GraphTreeProvider(client);
+  let lastCounts = '';  // 上次的节点数/话题数，变化时自动刷新侧边栏
 
   const restart = () => {
     setStatusText(status, undefined);
+    lastCounts = '';
     client.start();
     TopicPanel.resubscribeAll(client);
   };
 
   context.subscriptions.push(
     log, client, status,
-    client.onStatus((s) => setStatusText(status, s)),
+    vscode.window.registerTreeDataProvider('ros2Panel.graph', tree),
+    client.onStatus((s) => {
+      setStatusText(status, s);
+      const counts = `${s.node_count}/${s.topic_count}`;
+      if (counts !== lastCounts) {
+        lastCounts = counts;
+        tree.refresh();
+      }
+    }),
     client.onExit(() => {
       status.text = '$(error) ROS 2 离线';
       status.tooltip = '后端已退出，点击重启（详情见输出面板 ROS 2 Panel）';
       status.command = 'ros2Panel.restartBackend';
     }),
     vscode.commands.registerCommand('ros2Panel.echoTopic', () => pickAndEcho(client)),
+    vscode.commands.registerCommand('ros2Panel.openTopic', (topic: string, type: string) => openTopic(client, topic, type)),
+    vscode.commands.registerCommand('ros2Panel.refresh', () => tree.refresh()),
     vscode.commands.registerCommand('ros2Panel.restartBackend', restart),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('ros2Panel')) {
@@ -57,8 +71,17 @@ async function pickAndEcho(client: BackendClient): Promise<void> {
       .map((t) => ({ label: t.name, description: t.types[0], type: t.types[0] }));
     const picked = await vscode.window.showQuickPick(items, { placeHolder: '选择要查看的话题', matchOnDescription: true });
     if (picked) {
-      await TopicPanel.show(client, picked.label, picked.type);
+      await openTopic(client, picked.label, picked.type);
     }
+  } catch (e) {
+    vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
+  }
+}
+
+/** 打开话题实时面板，失败时弹出错误（如消息类型无法加载）。 */
+async function openTopic(client: BackendClient, topic: string, type: string): Promise<void> {
+  try {
+    await TopicPanel.show(client, topic, type);
   } catch (e) {
     vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
   }

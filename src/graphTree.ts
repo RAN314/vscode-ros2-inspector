@@ -1,0 +1,115 @@
+import * as vscode from 'vscode';
+import { BackendClient, TopicInfo } from './backendClient';
+
+/** 节点列表条目。 */
+interface NodeEntry {
+  name: string;
+  namespace: string;
+  full_name: string;
+}
+
+/** 节点的发布、订阅与服务。 */
+interface NodeInfo {
+  publishers: TopicInfo[];
+  subscribers: TopicInfo[];
+  services: TopicInfo[];
+}
+
+/** 树节点种类：分组、节点、节点下的分类、话题叶子、服务叶子。 */
+type Element =
+  | { kind: 'group'; group: 'topics' | 'nodes' }
+  | { kind: 'node'; node: NodeEntry }
+  | { kind: 'category'; label: string; items: TopicInfo[]; leaf: 'topic' | 'service' }
+  | { kind: 'topic'; topic: TopicInfo }
+  | { kind: 'service'; service: TopicInfo };
+
+/**
+ * @brief 侧边栏 ROS 图视图：话题与节点两组，节点可展开查看发布/订阅/服务。
+ */
+export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
+  private readonly changeEmitter = new vscode.EventEmitter<void>();
+
+  /** 树数据变化，触发 VS Code 重新查询。 */
+  readonly onDidChangeTreeData = this.changeEmitter.event;
+
+  /**
+   * @brief 构造视图数据源。
+   * @param client 后端客户端。
+   */
+  constructor(private readonly client: BackendClient) {}
+
+  /**
+   * @brief 重新查询整棵树。
+   */
+  refresh(): void {
+    this.changeEmitter.fire();
+  }
+
+  getTreeItem(e: Element): vscode.TreeItem {
+    const Collapsed = vscode.TreeItemCollapsibleState.Collapsed;
+    switch (e.kind) {
+      case 'group': {
+        const item = new vscode.TreeItem(e.group === 'topics' ? '话题' : '节点', Collapsed);
+        item.iconPath = new vscode.ThemeIcon(e.group === 'topics' ? 'symbol-event' : 'circuit-board');
+        return item;
+      }
+      case 'node': {
+        const item = new vscode.TreeItem(e.node.full_name, Collapsed);
+        item.iconPath = new vscode.ThemeIcon('symbol-class');
+        return item;
+      }
+      case 'category': {
+        const item = new vscode.TreeItem(`${e.label} (${e.items.length})`,
+          e.items.length ? Collapsed : vscode.TreeItemCollapsibleState.None);
+        item.iconPath = new vscode.ThemeIcon('list-tree');
+        return item;
+      }
+      case 'topic': {
+        const item = new vscode.TreeItem(e.topic.name);
+        item.description = e.topic.types[0];
+        item.tooltip = `${e.topic.name}\n${e.topic.types.join(', ')}\n点击实时查看`;
+        item.iconPath = new vscode.ThemeIcon('symbol-event');
+        item.command = { command: 'ros2Panel.openTopic', title: '实时查看',
+                         arguments: [e.topic.name, e.topic.types[0]] };
+        return item;
+      }
+      case 'service': {
+        const item = new vscode.TreeItem(e.service.name);
+        item.description = e.service.types[0];
+        item.iconPath = new vscode.ThemeIcon('symbol-method');
+        return item;
+      }
+    }
+  }
+
+  async getChildren(e?: Element): Promise<Element[]> {
+    try {
+      if (!e) {
+        return [{ kind: 'group', group: 'topics' }, { kind: 'group', group: 'nodes' }];
+      }
+      if (e.kind === 'group' && e.group === 'topics') {
+        const topics = await this.client.request<TopicInfo[]>('list_topics');
+        return topics.sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ kind: 'topic', topic: t }));
+      }
+      if (e.kind === 'group' && e.group === 'nodes') {
+        const nodes = await this.client.request<NodeEntry[]>('list_nodes');
+        return nodes.sort((a, b) => a.full_name.localeCompare(b.full_name)).map((n) => ({ kind: 'node', node: n }));
+      }
+      if (e.kind === 'node') {
+        const info = await this.client.request<NodeInfo>('node_info',
+          { name: e.node.name, namespace: e.node.namespace });
+        return [
+          { kind: 'category', label: '发布', items: info.publishers, leaf: 'topic' },
+          { kind: 'category', label: '订阅', items: info.subscribers, leaf: 'topic' },
+          { kind: 'category', label: '服务', items: info.services, leaf: 'service' },
+        ];
+      }
+      if (e.kind === 'category') {
+        return e.items.map((t) => (e.leaf === 'topic' ? { kind: 'topic', topic: t } : { kind: 'service', service: t }));
+      }
+    } catch {
+      // 后端未运行或节点已退出时显示为空，状态栏会提示离线。
+    }
+    return [];
+  }
+}

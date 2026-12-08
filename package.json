@@ -2,7 +2,7 @@
   "name": "vscode-ros2-panel",
   "displayName": "ROS 2 Panel",
   "description": "ROS 2 运行时面板：话题实时查看与状态栏",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "lihaolan",
   "license": "MIT",
   "engines": {
@@ -19,6 +19,23 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ros2Panel",
+          "title": "ROS 2",
+          "icon": "resources/ros.svg"
+        }
+      ]
+    },
+    "views": {
+      "ros2Panel": [
+        {
+          "id": "ros2Panel.graph",
+          "name": "ROS 图"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "ros2Panel.echoTopic",
@@ -29,8 +46,34 @@
         "command": "ros2Panel.restartBackend",
         "title": "重启后端",
         "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.refresh",
+        "title": "刷新",
+        "category": "ROS 2",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ros2Panel.openTopic",
+        "title": "实时查看话题",
+        "category": "ROS 2"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "ros2Panel.refresh",
+          "when": "view == ros2Panel.graph",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "ros2Panel.openTopic",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "ROS 2 Panel",
       "properties": {
