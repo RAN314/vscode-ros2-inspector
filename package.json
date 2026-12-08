@@ -1,0 +1,65 @@
+{
+  "name": "vscode-ros2-panel",
+  "displayName": "ROS 2 Panel",
+  "description": "ROS 2 运行时面板：话题实时查看与状态栏",
+  "version": "0.1.0",
+  "publisher": "lihaolan",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ros2Panel.echoTopic",
+        "title": "查看话题",
+        "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.restartBackend",
+        "title": "重启后端",
+        "category": "ROS 2"
+      }
+    ],
+    "configuration": {
+      "title": "ROS 2 Panel",
+      "properties": {
+        "ros2Panel.setupScripts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "/opt/ros/humble/setup.bash"
+          ],
+          "markdownDescription": "启动后端前依次 source 的脚本，支持 `${workspaceFolder}`，例如 `${workspaceFolder}/install/setup.bash`。不存在的文件会被跳过。"
+        },
+        "ros2Panel.python": {
+          "type": "string",
+          "default": "python3",
+          "description": "运行后端的 Python 解释器。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

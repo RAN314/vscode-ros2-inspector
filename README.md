@@ -1,0 +1,50 @@
+# ROS 2 Panel
+
+VS Code 的 ROS 2 运行时面板（Humble）。
+
+## 功能
+
+- **话题实时查看**：命令 `ROS 2: 查看话题` 选择话题，在面板中显示最新消息、实际频率和累计条数，可暂停。
+  数组与字符串截断到 64 个元素，订阅 QoS 为 BEST_EFFORT + VOLATILE（兼容所有发布者，但收不到 latched 历史消息）。
+- **状态栏**：显示 `ROS_DOMAIN_ID` 与节点数，点击打开话题选择；后端退出时点击重启。
+
+## 架构
+
+```text
+extension (TypeScript)  ──stdio JSON-lines──>  backend/ros_backend.py (rclpy 常驻节点)
+```
+
+扩展通过 `bash -c "source ... && exec python3 ros_backend.py"` 启动后端，后端继承 ROS 环境，
+因此可直接解析工作区自定义消息。`extensionKind: workspace` 使 Remote-SSH 下后端运行在远端机器上。
+
+## 配置
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `ros2Panel.setupScripts` | `["/opt/ros/humble/setup.bash"]` | 依次 source，支持 `${workspaceFolder}`，不存在的文件跳过 |
+| `ros2Panel.python` | `python3` | 后端解释器 |
+
+例如 colcon 工作区：
+
+```json
+"ros2Panel.setupScripts": [
+  "/opt/ros/humble/setup.bash",
+  "${workspaceFolder}/install/setup.bash"
+]
+```
+
+## 开发
+
+```bash
+npm install
+npm run compile
+# VS Code 打开本目录按 F5 启动扩展开发宿主
+npm run package   # 打包 vsix，code --install-extension xxx.vsix 安装
+```
+
+后端可单独调试：
+
+```bash
+source /opt/ros/humble/setup.bash
+echo '{"id":1,"op":"list_topics"}' | python3 backend/ros_backend.py
+```
