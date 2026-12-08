@@ -1,8 +1,8 @@
 import * as cp from 'child_process';
-import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import * as vscode from 'vscode';
+import { listSetupScripts } from './setupScripts';
 
 /** 后端推送的话题消息。 */
 export interface MessageEvent {
@@ -65,7 +65,7 @@ export class BackendClient implements vscode.Disposable {
     const config = vscode.workspace.getConfiguration('ros2Panel');
     const python = config.get<string>('python', 'python3');
     const script = path.join(this.extensionPath, 'backend', 'ros_backend.py');
-    const sources = resolveSetupScripts(config.get<string[]>('setupScripts', []));
+    const sources = listSetupScripts().filter((s) => s.exists).map((s) => s.path);
     // 在 bash 中依次 source 环境后 exec，后端直接继承 ROS 环境。
     const command = [...sources.map((s) => `source ${quote(s)}`), `exec ${quote(python)} -u ${quote(script)}`]
       .join(' && ');
@@ -146,14 +146,6 @@ export class BackendClient implements vscode.Disposable {
     this.pending.forEach((p) => p.reject(err));
     this.pending.clear();
   }
-}
-
-/** 替换 ${workspaceFolder} 并过滤不存在的 setup 脚本。 */
-function resolveSetupScripts(scripts: string[]): string[] {
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
-  return scripts
-    .map((s) => s.replace(/\$\{workspaceFolder\}/g, folder))
-    .filter((s) => fs.existsSync(s));
 }
 
 /** bash 单引号转义。 */

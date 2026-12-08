@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { BackendClient, TopicInfo } from './backendClient';
+import { listSetupScripts, SetupScript } from './setupScripts';
 
 /** 节点列表条目。 */
 interface NodeEntry {
@@ -15,16 +16,23 @@ interface NodeInfo {
   services: TopicInfo[];
 }
 
-/** 树节点种类：分组、节点、节点下的分类、话题叶子、服务叶子。 */
+/** 树节点种类：分组、setup 脚本、节点、节点下的分类、话题叶子、服务叶子。 */
 type Element =
-  | { kind: 'group'; group: 'topics' | 'nodes' }
+  | { kind: 'group'; group: 'env' | 'topics' | 'nodes' }
+  | { kind: 'script'; script: SetupScript }
   | { kind: 'node'; node: NodeEntry }
   | { kind: 'category'; label: string; items: TopicInfo[]; leaf: 'topic' | 'service' }
   | { kind: 'topic'; topic: TopicInfo }
   | { kind: 'service'; service: TopicInfo };
 
+const GROUPS = {
+  env: { label: '环境', icon: 'terminal-bash' },
+  topics: { label: '话题', icon: 'symbol-event' },
+  nodes: { label: '节点', icon: 'circuit-board' },
+};
+
 /**
- * @brief 侧边栏 ROS 图视图：话题与节点两组，节点可展开查看发布/订阅/服务。
+ * @brief 侧边栏 ROS 图视图：环境、话题、节点三组，节点可展开查看发布/订阅/服务。
  */
 export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
@@ -49,8 +57,15 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
     const Collapsed = vscode.TreeItemCollapsibleState.Collapsed;
     switch (e.kind) {
       case 'group': {
-        const item = new vscode.TreeItem(e.group === 'topics' ? '话题' : '节点', Collapsed);
-        item.iconPath = new vscode.ThemeIcon(e.group === 'topics' ? 'symbol-event' : 'circuit-board');
+        const item = new vscode.TreeItem(GROUPS[e.group].label, Collapsed);
+        item.iconPath = new vscode.ThemeIcon(GROUPS[e.group].icon);
+        return item;
+      }
+      case 'script': {
+        const item = new vscode.TreeItem(e.script.path);
+        item.contextValue = 'setupScript';
+        item.tooltip = e.script.exists ? e.script.raw : `${e.script.raw}\n文件不存在，已跳过`;
+        item.iconPath = new vscode.ThemeIcon(e.script.exists ? 'pass' : 'warning');
         return item;
       }
       case 'node': {
@@ -85,7 +100,10 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
   async getChildren(e?: Element): Promise<Element[]> {
     try {
       if (!e) {
-        return [{ kind: 'group', group: 'topics' }, { kind: 'group', group: 'nodes' }];
+        return [{ kind: 'group', group: 'env' }, { kind: 'group', group: 'topics' }, { kind: 'group', group: 'nodes' }];
+      }
+      if (e.kind === 'group' && e.group === 'env') {
+        return listSetupScripts().map((s) => ({ kind: 'script', script: s }));
       }
       if (e.kind === 'group' && e.group === 'topics') {
         const topics = await this.client.request<TopicInfo[]>('list_topics');

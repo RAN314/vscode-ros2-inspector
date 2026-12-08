@@ -2,7 +2,7 @@
   "name": "vscode-ros2-panel",
   "displayName": "ROS 2 Panel",
   "description": "ROS 2 运行时面板：话题实时查看与状态栏",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "lihaolan",
   "license": "MIT",
   "engines": {
@@ -57,10 +57,27 @@
         "command": "ros2Panel.openTopic",
         "title": "实时查看话题",
         "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.addSetupScript",
+        "title": "Source 工作区",
+        "category": "ROS 2",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ros2Panel.removeSetupScript",
+        "title": "移除",
+        "category": "ROS 2",
+        "icon": "$(close)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "ros2Panel.addSetupScript",
+          "when": "view == ros2Panel.graph",
+          "group": "navigation"
+        },
         {
           "command": "ros2Panel.refresh",
           "when": "view == ros2Panel.graph",
@@ -71,6 +88,17 @@
         {
           "command": "ros2Panel.openTopic",
           "when": "false"
+        },
+        {
+          "command": "ros2Panel.removeSetupScript",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "ros2Panel.removeSetupScript",
+          "when": "view == ros2Panel.graph && viewItem == setupScript",
+          "group": "inline"
         }
       ]
     },

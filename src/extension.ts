@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { BackendClient, StatusEvent, TopicInfo } from './backendClient';
 import { GraphTreeProvider } from './graphTree';
+import { addSetupScript, removeSetupScript } from './setupScripts';
 import { TopicPanel } from './topicPanel';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -36,10 +37,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('ros2Panel.echoTopic', () => pickAndEcho(client)),
     vscode.commands.registerCommand('ros2Panel.openTopic', (topic: string, type: string) => openTopic(client, topic, type)),
     vscode.commands.registerCommand('ros2Panel.refresh', () => tree.refresh()),
+    vscode.commands.registerCommand('ros2Panel.addSetupScript', addSetupScript),
+    vscode.commands.registerCommand('ros2Panel.removeSetupScript',
+      (e: { script: { raw: string } }) => removeSetupScript(e.script.raw)),
     vscode.commands.registerCommand('ros2Panel.restartBackend', restart),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('ros2Panel')) {
         restart();
+        tree.refresh();
       }
     }),
   );
