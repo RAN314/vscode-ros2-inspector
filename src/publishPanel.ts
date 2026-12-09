@@ -105,6 +105,7 @@ function renderHtml(topic: string, type: string, template: string): string {
            border: none; padding: 2px 12px; cursor: pointer; }
   #state { margin-top: .5em; }
   .error { color: var(--vscode-errorForeground); }
+  .hint { margin-top: .5em; color: var(--vscode-descriptionForeground); }
 </style>
 </head>
 <body>
@@ -127,6 +128,7 @@ function renderHtml(topic: string, type: string, template: string): string {
   <button id="publish">发布</button>
   <button id="stop">停止</button>
 </div>
+<div class="hint">时间字段写 "now"、Header 写 "auto"，每次发布时自动填当前时间</div>
 <div id="state">未发布</div>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();

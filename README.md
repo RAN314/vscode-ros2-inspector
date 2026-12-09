@@ -14,7 +14,9 @@ VS Code 的 ROS 2 运行时面板（Humble）。
   数组与字符串截断到 64 个元素，订阅 QoS 为 BEST_EFFORT + VOLATILE（兼容所有发布者，但收不到 latched 历史消息）。
 - **话题发布**：侧边栏话题右侧 ▶，或命令 `ROS 2: 发布话题`（可选「新话题…」手动输入话题名和类型）。
   面板中编辑 JSON（预填该类型默认值），设置频率（0 为单发，>0 循环）与 QoS（RELIABLE/BEST_EFFORT、
-  VOLATILE/TRANSIENT_LOCAL），点「发布」/「停止」。新建发布者的首次单发延迟 0.5 秒以等待订阅者发现；
+  VOLATILE/TRANSIENT_LOCAL），点「发布」/「停止」。时间戳沿用 `ros2 topic pub` 关键字：`builtin_interfaces/Time` 字段写 `"now"`、
+  `std_msgs/Header` 写 `"auto"`，每次发布（含循环每一拍）刷新为当前时间；模板中的 Time 字段默认预填 `"now"`，
+  需要固定时间时改回 `{"sec": ..., "nanosec": ...}`。新建发布者的首次单发延迟 0.5 秒以等待订阅者发现；
   关闭面板或后端重启时停止发布。
 - **状态栏**：显示 `ROS_DOMAIN_ID` 与节点数，点击打开话题选择；后端退出时点击重启。
 

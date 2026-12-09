@@ -6,6 +6,9 @@
   响应：{"id": 1, "result": ...} 或 {"id": 1, "error": "..."}
   推送：{"event": "message" | "published" | "status", ...}
 
+发布数据支持 ros2 topic pub 同款关键字：Time 字段写 "now"、Header 写 "auto"，
+每次发布前刷新为当前时间。
+
 所有 ROS 操作和 stdout 写入都在 rclpy 主线程的定时器中完成，
 stdin 读取线程只负责把请求放入队列。
 """
@@ -19,6 +22,7 @@ import time
 from collections import deque
 
 import rclpy
+from builtin_interfaces.msg import Time
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
@@ -66,16 +70,21 @@ class TopicTap:
 class TopicPub:
     """单个话题的发布状态：发布者、待发消息、循环定时器与计数。"""
 
-    def __init__(self, publisher, msg_type: str, qos_key: str):
+    def __init__(self, publisher, msg_type: str, qos_key: str, clock):
         self.publisher = publisher
+        self.clock = clock  # 填充 now/auto 时间戳使用的时钟
         self.type = msg_type
         self.qos_key = qos_key  # "reliability/durability"，变化时需重建发布者
         self.msg = None  # 当前待发布的消息
+        self.stamp_setters = []  # 值为 now/auto 的时间戳字段设置器，每次发布前刷新
         self.timer = None  # 循环发布或延迟单发的定时器
         self.count = 0  # 累计发布条数
         self.reported = 0  # 已推送给扩展的计数
 
     def publish(self):
+        now = self.clock.now().to_msg()
+        for set_stamp in self.stamp_setters:
+            set_stamp(now)
         self.publisher.publish(self.msg)
         self.count += 1
 
@@ -181,7 +190,8 @@ class PanelBackend(Node):
         return True
 
     def message_template(self, req):
-        return message_to_ordereddict(get_message(req['type'])())
+        msg = get_message(req['type'])()
+        return fill_time_now(msg, message_to_ordereddict(msg))
 
     def publish(self, req):
         """按 data 构造消息并发布；rate > 0 时循环发布，否则单发。"""
@@ -193,7 +203,8 @@ class PanelBackend(Node):
         msg_cls = get_message(msg_type)
         # 先构造消息，字段错误时直接报错，不影响正在进行的发布。
         msg = msg_cls()
-        set_message_fields(msg, req.get('data', {}))
+        stamp_setters = set_message_fields(msg, req.get('data', {}),
+                                           expand_header_auto=True, expand_time_now=True)
 
         pub = self.pubs.get(topic)
         if pub and (pub.type != msg_type or pub.qos_key != qos_key):
@@ -204,11 +215,13 @@ class PanelBackend(Node):
             profile = QoSProfile(depth=10,
                                  reliability=ReliabilityPolicy[reliability.upper()],
                                  durability=DurabilityPolicy[durability.upper()])
-            pub = TopicPub(self.create_publisher(msg_cls, topic, profile), msg_type, qos_key)
+            pub = TopicPub(self.create_publisher(msg_cls, topic, profile), msg_type, qos_key,
+                           self.get_clock())
             self.pubs[topic] = pub
 
         self.stop_publish(req)
         pub.msg = msg
+        pub.stamp_setters = stamp_setters
         rate = float(req.get('rate', 0))
         if rate > 0:
             pub.timer = self.create_timer(1.0 / rate, pub.publish)
@@ -241,6 +254,17 @@ class PanelBackend(Node):
               'domain_id': int(os.environ.get('ROS_DOMAIN_ID', '0')),
               'node_count': len(self.visible_nodes()),
               'topic_count': len(self.get_topic_names_and_types())})
+
+
+def fill_time_now(msg, data):
+    """把模板中所有 builtin_interfaces/Time 字段替换为 "now"（递归子消息）。"""
+    for name in msg.get_fields_and_field_types():
+        field = getattr(msg, name)
+        if isinstance(field, Time):
+            data[name] = 'now'
+        elif hasattr(field, 'get_fields_and_field_types'):
+            fill_time_now(field, data[name])
+    return data
 
 
 def join_name(namespace: str, name: str) -> str:
