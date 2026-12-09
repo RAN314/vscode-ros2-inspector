@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { BackendClient, StatusEvent, TopicInfo } from './backendClient';
 import { GraphTreeProvider } from './graphTree';
+import { PublishPanel } from './publishPanel';
 import { addSetupScript, removeSetupScript } from './setupScripts';
 import { TopicPanel } from './topicPanel';
 
@@ -36,6 +37,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('ros2Panel.echoTopic', () => pickAndEcho(client)),
     vscode.commands.registerCommand('ros2Panel.openTopic', (topic: string, type: string) => openTopic(client, topic, type)),
+    vscode.commands.registerCommand('ros2Panel.publishTopic', () => pickAndPublish(client)),
+    vscode.commands.registerCommand('ros2Panel.publishTopicItem',
+      (e: { topic: TopicInfo }) => openPublish(client, e.topic.name, e.topic.types[0])),
     vscode.commands.registerCommand('ros2Panel.refresh', () => tree.refresh()),
     vscode.commands.registerCommand('ros2Panel.addSetupScript', addSetupScript),
     vscode.commands.registerCommand('ros2Panel.removeSetupScript',
@@ -87,6 +91,49 @@ async function pickAndEcho(client: BackendClient): Promise<void> {
 async function openTopic(client: BackendClient, topic: string, type: string): Promise<void> {
   try {
     await TopicPanel.show(client, topic, type);
+  } catch (e) {
+    vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
+  }
+}
+
+/** 弹出话题选择框（含新话题），选中后打开发布面板。 */
+async function pickAndPublish(client: BackendClient): Promise<void> {
+  try {
+    const topics = await client.request<TopicInfo[]>('list_topics');
+    const items = [
+      { label: '$(add) 新话题…', type: '' },
+      ...topics
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((t) => ({ label: t.name, description: t.types[0], type: t.types[0] })),
+    ];
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: '选择要发布的话题', matchOnDescription: true });
+    if (!picked) {
+      return;
+    }
+    if (picked.type) {
+      await openPublish(client, picked.label, picked.type);
+      return;
+    }
+    const topic = await vscode.window.showInputBox({
+      prompt: '话题名', placeHolder: '/my_topic',
+      validateInput: (v) => (/^\/?[A-Za-z_~][\w/]*$/.test(v) ? undefined : '话题名不合法'),
+    });
+    const type = topic && await vscode.window.showInputBox({
+      prompt: '消息类型', placeHolder: 'std_msgs/msg/String',
+      validateInput: (v) => (/^\w+\/msg\/\w+$/.test(v) ? undefined : '格式为 <包名>/msg/<类型>'),
+    });
+    if (topic && type) {
+      await openPublish(client, topic, type);
+    }
+  } catch (e) {
+    vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
+  }
+}
+
+/** 打开发布面板，失败时弹出错误（如消息类型无法加载）。 */
+async function openPublish(client: BackendClient, topic: string, type: string): Promise<void> {
+  try {
+    await PublishPanel.show(client, topic, type);
   } catch (e) {
     vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
   }

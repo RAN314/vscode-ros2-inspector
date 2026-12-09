@@ -81,6 +81,7 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
       }
       case 'topic': {
         const item = new vscode.TreeItem(e.topic.name);
+        item.contextValue = 'topic';
         item.description = e.topic.types[0];
         item.tooltip = `${e.topic.name}\n${e.topic.types.join(', ')}\n点击实时查看`;
         item.iconPath = new vscode.ThemeIcon('symbol-event');

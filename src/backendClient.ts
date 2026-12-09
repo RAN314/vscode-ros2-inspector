@@ -13,6 +13,13 @@ export interface MessageEvent {
   count: number;
 }
 
+/** 后端推送的发布计数。 */
+export interface PublishedEvent {
+  event: 'published';
+  topic: string;
+  count: number;
+}
+
 /** 后端推送的 ROS 图状态。 */
 export interface StatusEvent {
   event: 'status';
@@ -38,11 +45,15 @@ export class BackendClient implements vscode.Disposable {
   private pending = new Map<number, Pending>();
 
   private readonly onMessageEmitter = new vscode.EventEmitter<MessageEvent>();
+  private readonly onPublishedEmitter = new vscode.EventEmitter<PublishedEvent>();
   private readonly onStatusEmitter = new vscode.EventEmitter<StatusEvent>();
   private readonly onExitEmitter = new vscode.EventEmitter<void>();
 
   /** 话题消息到达。 */
   readonly onMessage = this.onMessageEmitter.event;
+
+  /** 发布计数更新到达。 */
+  readonly onPublished = this.onPublishedEmitter.event;
 
   /** 状态更新到达。 */
   readonly onStatus = this.onStatusEmitter.event;
@@ -119,6 +130,7 @@ export class BackendClient implements vscode.Disposable {
   dispose(): void {
     this.stop();
     this.onMessageEmitter.dispose();
+    this.onPublishedEmitter.dispose();
     this.onStatusEmitter.dispose();
     this.onExitEmitter.dispose();
   }
@@ -133,6 +145,8 @@ export class BackendClient implements vscode.Disposable {
     }
     if (msg.event === 'message') {
       this.onMessageEmitter.fire(msg);
+    } else if (msg.event === 'published') {
+      this.onPublishedEmitter.fire(msg);
     } else if (msg.event === 'status') {
       this.onStatusEmitter.fire(msg);
     } else if (typeof msg.id === 'number') {

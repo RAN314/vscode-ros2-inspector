@@ -1,6 +1,6 @@
-import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { BackendClient, MessageEvent } from './backendClient';
+import { escapeHtml, makeNonce } from './webview';
 
 /**
  * @brief 单个话题的实时查看 Webview；打开时订阅，关闭时取消订阅。
@@ -58,7 +58,7 @@ export class TopicPanel {
 
 /** 生成面板 HTML：频率/计数头部、暂停按钮和 JSON 正文。 */
 function renderHtml(topic: string, type: string): string {
-  const nonce = crypto.randomBytes(16).toString('base64');
+  const nonce = makeNonce();
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -105,8 +105,4 @@ function renderHtml(topic: string, type: string): string {
 </script>
 </body>
 </html>`;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }

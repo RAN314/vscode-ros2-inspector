@@ -4,7 +4,7 @@
 通过 stdin/stdout 与扩展交换 JSON-lines：
   请求：{"id": 1, "op": "list_topics"}
   响应：{"id": 1, "result": ...} 或 {"id": 1, "error": "..."}
-  推送：{"event": "message" | "status", ...}
+  推送：{"event": "message" | "published" | "status", ...}
 
 所有 ROS 操作和 stdout 写入都在 rclpy 主线程的定时器中完成，
 stdin 读取线程只负责把请求放入队列。
@@ -23,12 +23,14 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rosidl_runtime_py.convert import message_to_ordereddict
+from rosidl_runtime_py.set_message import set_message_fields
 from rosidl_runtime_py.utilities import get_message
 
 FLUSH_PERIOD_S = 0.1  # 消息推送与请求处理周期
 STATUS_PERIOD_S = 2.0  # 状态推送周期
 HZ_WINDOW = 50  # 频率统计窗口（消息条数）
 TRUNCATE_LENGTH = 64  # 数组与字符串截断长度，避免图像等大消息刷屏
+FIRST_PUBLISH_DELAY_S = 0.5  # 新建发布者后单次发布的延迟，等待订阅者完成发现
 
 # BEST_EFFORT + VOLATILE 可以匹配任意发布者 QoS，代价是收不到 latched 历史消息。
 SUB_QOS = QoSProfile(
@@ -61,6 +63,23 @@ class TopicTap:
         return (len(self.stamps) - 1) / span if span > 0 else 0.0
 
 
+class TopicPub:
+    """单个话题的发布状态：发布者、待发消息、循环定时器与计数。"""
+
+    def __init__(self, publisher, msg_type: str, qos_key: str):
+        self.publisher = publisher
+        self.type = msg_type
+        self.qos_key = qos_key  # "reliability/durability"，变化时需重建发布者
+        self.msg = None  # 当前待发布的消息
+        self.timer = None  # 循环发布或延迟单发的定时器
+        self.count = 0  # 累计发布条数
+        self.reported = 0  # 已推送给扩展的计数
+
+    def publish(self):
+        self.publisher.publish(self.msg)
+        self.count += 1
+
+
 class PanelBackend(Node):
     """处理扩展请求、管理话题订阅并定期推送消息与状态。"""
 
@@ -68,12 +87,17 @@ class PanelBackend(Node):
         super().__init__(f'vscode_ros2_panel_{os.getpid()}')
         self.requests = queue.Queue()
         self.taps = {}  # 话题名 -> TopicTap
+        self.pubs = {}  # 话题名 -> TopicPub
         self.handlers = {
             'list_topics': self.list_topics,
             'list_nodes': self.list_nodes,
             'node_info': self.node_info,
             'subscribe': self.subscribe,
             'unsubscribe': self.unsubscribe,
+            'message_template': self.message_template,
+            'publish': self.publish,
+            'stop_publish': self.stop_publish,
+            'close_publisher': self.close_publisher,
         }
         self.create_timer(FLUSH_PERIOD_S, self.flush)
         self.create_timer(STATUS_PERIOD_S, self.push_status)
@@ -99,6 +123,10 @@ class PanelBackend(Node):
             tap.latest = None
             send({'event': 'message', 'topic': topic, 'data': data,
                   'hz': tap.hz(), 'count': tap.count})
+        for topic, pub in self.pubs.items():
+            if pub.count != pub.reported:
+                pub.reported = pub.count
+                send({'event': 'published', 'topic': topic, 'count': pub.count})
 
     def dispatch(self, line: str):
         req_id = None
@@ -150,6 +178,62 @@ class PanelBackend(Node):
         tap = self.taps.pop(req['topic'], None)
         if tap:
             self.destroy_subscription(tap.subscription)
+        return True
+
+    def message_template(self, req):
+        return message_to_ordereddict(get_message(req['type'])())
+
+    def publish(self, req):
+        """按 data 构造消息并发布；rate > 0 时循环发布，否则单发。"""
+        topic, msg_type = req['topic'], req['type']
+        qos = req.get('qos', {})
+        reliability = qos.get('reliability', 'reliable')
+        durability = qos.get('durability', 'volatile')
+        qos_key = f'{reliability}/{durability}'
+        msg_cls = get_message(msg_type)
+        # 先构造消息，字段错误时直接报错，不影响正在进行的发布。
+        msg = msg_cls()
+        set_message_fields(msg, req.get('data', {}))
+
+        pub = self.pubs.get(topic)
+        if pub and (pub.type != msg_type or pub.qos_key != qos_key):
+            self.close_publisher(req)
+            pub = None
+        created = pub is None
+        if created:
+            profile = QoSProfile(depth=10,
+                                 reliability=ReliabilityPolicy[reliability.upper()],
+                                 durability=DurabilityPolicy[durability.upper()])
+            pub = TopicPub(self.create_publisher(msg_cls, topic, profile), msg_type, qos_key)
+            self.pubs[topic] = pub
+
+        self.stop_publish(req)
+        pub.msg = msg
+        rate = float(req.get('rate', 0))
+        if rate > 0:
+            pub.timer = self.create_timer(1.0 / rate, pub.publish)
+        elif created:
+            # 新发布者立即发送会因订阅者尚未发现而丢失，延迟一次。
+            def once():
+                self.stop_publish(req)
+                pub.publish()
+            pub.timer = self.create_timer(FIRST_PUBLISH_DELAY_S, once)
+        else:
+            pub.publish()
+        return True
+
+    def stop_publish(self, req):
+        pub = self.pubs.get(req['topic'])
+        if pub and pub.timer:
+            self.destroy_timer(pub.timer)
+            pub.timer = None
+        return True
+
+    def close_publisher(self, req):
+        self.stop_publish(req)
+        pub = self.pubs.pop(req['topic'], None)
+        if pub:
+            self.destroy_publisher(pub.publisher)
         return True
 
     def push_status(self):

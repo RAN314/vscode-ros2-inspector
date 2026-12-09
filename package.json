@@ -1,8 +1,8 @@
 {
   "name": "vscode-ros2-panel",
   "displayName": "ROS 2 Panel",
-  "description": "ROS 2 运行时面板：话题实时查看与状态栏",
-  "version": "0.3.0",
+  "description": "ROS 2 运行时面板：侧边栏、话题查看与发布、环境 source、状态栏",
+  "version": "0.4.0",
   "publisher": "lihaolan",
   "license": "MIT",
   "engines": {
@@ -69,6 +69,17 @@
         "title": "移除",
         "category": "ROS 2",
         "icon": "$(close)"
+      },
+      {
+        "command": "ros2Panel.publishTopic",
+        "title": "发布话题",
+        "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.publishTopicItem",
+        "title": "发布",
+        "category": "ROS 2",
+        "icon": "$(play)"
       }
     ],
     "menus": {
@@ -92,12 +103,21 @@
         {
           "command": "ros2Panel.removeSetupScript",
           "when": "false"
+        },
+        {
+          "command": "ros2Panel.publishTopicItem",
+          "when": "false"
         }
       ],
       "view/item/context": [
         {
           "command": "ros2Panel.removeSetupScript",
           "when": "view == ros2Panel.graph && viewItem == setupScript",
+          "group": "inline"
+        },
+        {
+          "command": "ros2Panel.publishTopicItem",
+          "when": "view == ros2Panel.graph && viewItem == topic",
           "group": "inline"
         }
       ]
