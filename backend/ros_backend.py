@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VS Code ROS 2 面板的 rclpy 后端。
+"""VS Code ROS 2 Inspector 的 rclpy 后端。
 
 通过 stdin/stdout 与扩展交换 JSON-lines：
   请求：{"id": 1, "op": "list_topics"}
@@ -144,7 +144,7 @@ class PanelBackend(Node):
     """处理扩展请求、管理话题订阅并定期推送消息与状态。"""
 
     def __init__(self):
-        super().__init__(f'vscode_ros2_panel_{os.getpid()}')
+        super().__init__(f'vscode_ros2_inspector_{os.getpid()}')
         self.requests = queue.Queue()
         self.taps = {}  # 话题名 -> TopicTap
         self.pubs = {}  # 话题名 -> TopicPub

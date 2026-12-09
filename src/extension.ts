@@ -8,7 +8,7 @@ import { addSetupScript, removeSetupScript } from './setupScripts';
 import { TopicPanel } from './topicPanel';
 
 export function activate(context: vscode.ExtensionContext): void {
-  const log = vscode.window.createOutputChannel('ROS 2 Panel');
+  const log = vscode.window.createOutputChannel('ROS 2 Inspector');
   const client = new BackendClient(context.extensionPath, log);
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   const tree = new GraphTreeProvider(client);
@@ -35,7 +35,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     client.onExit(() => {
       status.text = '$(error) ROS 2 离线';
-      status.tooltip = '后端已退出，点击重启（详情见输出面板 ROS 2 Panel）';
+      status.tooltip = '后端已退出，点击重启（详情见输出面板 ROS 2 Inspector）';
       status.command = 'ros2Panel.restartBackend';
     }),
     vscode.commands.registerCommand('ros2Panel.echoTopic', guarded(() => pickAndEcho(client))),
@@ -92,7 +92,7 @@ function guarded<A extends unknown[]>(task: (...args: A) => Promise<unknown>): (
     try {
       await task(...args);
     } catch (e) {
-      vscode.window.showErrorMessage(`ROS 2 Panel: ${(e as Error).message}`);
+      vscode.window.showErrorMessage(`ROS 2 Inspector: ${(e as Error).message}`);
     }
   };
 }

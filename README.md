@@ -1,4 +1,4 @@
-# ROS 2 Panel
+# ROS 2 Inspector
 
 VS Code 的 ROS 2 运行时面板（Humble）。
 
