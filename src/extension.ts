@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { ActionPanel } from './actionPanel';
 import { BackendClient, StatusEvent, TopicInfo } from './backendClient';
 import { GraphTreeProvider } from './graphTree';
 import { PublishPanel } from './publishPanel';
@@ -18,6 +19,7 @@ export function activate(context: vscode.ExtensionContext): void {
     lastCounts = '';
     client.start();
     TopicPanel.resubscribeAll(client);
+    ActionPanel.rewatchAll(client);
   };
 
   context.subscriptions.push(
@@ -45,9 +47,12 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('ros2Panel.callService', guarded(() => pickAndCall(client, tree))),
     vscode.commands.registerCommand('ros2Panel.openService',
       guarded((service: string, type: string) => ServicePanel.show(client, service, type))),
-    vscode.commands.registerCommand('ros2Panel.toggleParameterServices', () => {
-      tree.showParameterServices = !tree.showParameterServices;
-      vscode.window.setStatusBarMessage(tree.showParameterServices ? '已显示参数服务' : '已隐藏参数服务', 2000);
+    vscode.commands.registerCommand('ros2Panel.pickAction', guarded(() => pickAndOpenAction(client))),
+    vscode.commands.registerCommand('ros2Panel.openAction',
+      guarded((action: string, type: string) => ActionPanel.show(client, action, type))),
+    vscode.commands.registerCommand('ros2Panel.toggleInternalServices', () => {
+      tree.showInternalServices = !tree.showInternalServices;
+      vscode.window.setStatusBarMessage(tree.showInternalServices ? '已显示内部服务' : '已隐藏内部服务', 2000);
       tree.refresh();
     }),
     vscode.commands.registerCommand('ros2Panel.refresh', () => tree.refresh()),
@@ -126,13 +131,21 @@ async function pickAndPublish(client: BackendClient): Promise<void> {
   }
 }
 
-/** 弹出服务选择框（按侧边栏设置过滤参数服务），选中后打开调用面板。 */
+/** 弹出服务选择框（按侧边栏设置过滤内部服务），选中后打开调用面板。 */
 async function pickAndCall(client: BackendClient, tree: GraphTreeProvider): Promise<void> {
-  const services = (await client.request<TopicInfo[]>('list_services'))
-    .filter((t) => tree.showParameterServices || !t.types[0]?.startsWith('rcl_interfaces/srv/'));
+  const services = tree.filterServices(await client.request<TopicInfo[]>('list_services'));
   const picked = await vscode.window.showQuickPick(toItems(services), { placeHolder: '选择要调用的服务', matchOnDescription: true });
   if (picked) {
     await ServicePanel.show(client, picked.label, picked.type);
+  }
+}
+
+/** 弹出动作选择框，选中后打开动作面板。 */
+async function pickAndOpenAction(client: BackendClient): Promise<void> {
+  const actions = await client.request<TopicInfo[]>('list_actions');
+  const picked = await vscode.window.showQuickPick(toItems(actions), { placeHolder: '选择动作', matchOnDescription: true });
+  if (picked) {
+    await ActionPanel.show(client, picked.label, picked.type);
   }
 }
 

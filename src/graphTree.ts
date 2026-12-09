@@ -14,26 +14,29 @@ interface NodeInfo {
   publishers: TopicInfo[];
   subscribers: TopicInfo[];
   services: TopicInfo[];
+  actions: TopicInfo[];
 }
 
-/** 树节点种类：分组、setup 脚本、节点、节点下的分类、话题叶子、服务叶子。 */
+/** 树节点种类：分组、setup 脚本、节点、节点下的分类、话题/服务/动作叶子。 */
 type Element =
-  | { kind: 'group'; group: 'env' | 'topics' | 'services' | 'nodes' }
+  | { kind: 'group'; group: 'env' | 'topics' | 'services' | 'actions' | 'nodes' }
   | { kind: 'script'; script: SetupScript }
   | { kind: 'node'; node: NodeEntry }
-  | { kind: 'category'; label: string; items: TopicInfo[]; leaf: 'topic' | 'service' }
+  | { kind: 'category'; label: string; items: TopicInfo[]; leaf: 'topic' | 'service' | 'action' }
   | { kind: 'topic'; topic: TopicInfo }
-  | { kind: 'service'; service: TopicInfo };
+  | { kind: 'service'; service: TopicInfo }
+  | { kind: 'action'; action: TopicInfo };
 
 const GROUPS = {
   env: { label: '环境', icon: 'terminal-bash' },
   topics: { label: '话题', icon: 'symbol-event' },
   services: { label: '服务', icon: 'symbol-method' },
+  actions: { label: '动作', icon: 'rocket' },
   nodes: { label: '节点', icon: 'circuit-board' },
 };
 
 /**
- * @brief 侧边栏 ROS 图视图：环境、话题、服务、节点四组，节点可展开查看发布/订阅/服务。
+ * @brief 侧边栏 ROS 图视图：环境、话题、服务、动作、节点五组，节点可展开查看发布/订阅/服务/动作。
  */
 export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
@@ -41,8 +44,8 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
   /** 树数据变化，触发 VS Code 重新查询。 */
   readonly onDidChangeTreeData = this.changeEmitter.event;
 
-  /** 是否显示每个节点自带的参数服务（rcl_interfaces/srv/*）。 */
-  showParameterServices = false;
+  /** 是否显示内部服务：节点自带的参数服务与动作底层的 _action 服务。 */
+  showInternalServices = false;
 
   /**
    * @brief 构造视图数据源。
@@ -102,13 +105,22 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
                          arguments: [e.service.name, e.service.types[0]] };
         return item;
       }
+      case 'action': {
+        const item = new vscode.TreeItem(e.action.name);
+        item.description = e.action.types[0];
+        item.tooltip = `${e.action.name}\n${e.action.types.join(', ')}\n点击观察或发送目标`;
+        item.iconPath = new vscode.ThemeIcon('rocket');
+        item.command = { command: 'ros2Panel.openAction', title: '打开',
+                         arguments: [e.action.name, e.action.types[0]] };
+        return item;
+      }
     }
   }
 
   async getChildren(e?: Element): Promise<Element[]> {
     try {
       if (!e) {
-        return (['env', 'topics', 'services', 'nodes'] as const).map((g) => ({ kind: 'group', group: g }));
+        return (['env', 'topics', 'services', 'actions', 'nodes'] as const).map((g) => ({ kind: 'group', group: g }));
       }
       if (e.kind === 'group' && e.group === 'env') {
         return listSetupScripts().map((s) => ({ kind: 'script', script: s }));
@@ -121,6 +133,10 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
         const services = this.filterServices(await this.client.request<TopicInfo[]>('list_services'));
         return services.sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ kind: 'service', service: t }));
       }
+      if (e.kind === 'group' && e.group === 'actions') {
+        const actions = await this.client.request<TopicInfo[]>('list_actions');
+        return actions.sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ kind: 'action', action: t }));
+      }
       if (e.kind === 'group' && e.group === 'nodes') {
         const nodes = await this.client.request<NodeEntry[]>('list_nodes');
         return nodes.sort((a, b) => a.full_name.localeCompare(b.full_name)).map((n) => ({ kind: 'node', node: n }));
@@ -132,10 +148,17 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
           { kind: 'category', label: '发布', items: info.publishers, leaf: 'topic' },
           { kind: 'category', label: '订阅', items: info.subscribers, leaf: 'topic' },
           { kind: 'category', label: '服务', items: this.filterServices(info.services), leaf: 'service' },
+          { kind: 'category', label: '动作', items: info.actions, leaf: 'action' },
         ];
       }
       if (e.kind === 'category') {
-        return e.items.map((t) => (e.leaf === 'topic' ? { kind: 'topic', topic: t } : { kind: 'service', service: t }));
+        return e.items.map((t): Element => {
+          switch (e.leaf) {
+            case 'topic': return { kind: 'topic', topic: t };
+            case 'service': return { kind: 'service', service: t };
+            case 'action': return { kind: 'action', action: t };
+          }
+        });
       }
     } catch {
       // 后端未运行或节点已退出时显示为空，状态栏会提示离线。
@@ -143,8 +166,14 @@ export class GraphTreeProvider implements vscode.TreeDataProvider<Element> {
     return [];
   }
 
-  private filterServices(services: TopicInfo[]): TopicInfo[] {
-    return this.showParameterServices
-      ? services : services.filter((t) => !t.types[0]?.startsWith('rcl_interfaces/srv/'));
+  /**
+   * @brief 按开关过滤内部服务。
+   * @param services 服务列表。
+   * @return 过滤后的列表。
+   */
+  filterServices(services: TopicInfo[]): TopicInfo[] {
+    return this.showInternalServices
+      ? services
+      : services.filter((t) => !t.types[0]?.startsWith('rcl_interfaces/srv/') && !t.name.includes('/_action/'));
   }
 }

@@ -1,8 +1,8 @@
 {
   "name": "vscode-ros2-panel",
   "displayName": "ROS 2 Panel",
-  "description": "ROS 2 运行时面板：侧边栏、话题查看与发布、服务调用、环境 source、状态栏",
-  "version": "0.6.0",
+  "description": "ROS 2 运行时面板：侧边栏、话题查看与发布、服务调用、动作观察与目标发送、环境 source、状态栏",
+  "version": "0.7.0",
   "publisher": "lihaolan",
   "license": "MIT",
   "engines": {
@@ -92,10 +92,20 @@
         "category": "ROS 2"
       },
       {
-        "command": "ros2Panel.toggleParameterServices",
-        "title": "显示/隐藏参数服务",
+        "command": "ros2Panel.toggleInternalServices",
+        "title": "显示/隐藏内部服务",
         "category": "ROS 2",
         "icon": "$(filter)"
+      },
+      {
+        "command": "ros2Panel.pickAction",
+        "title": "动作（观察/发送目标）",
+        "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.openAction",
+        "title": "打开动作（内部）",
+        "category": "ROS 2"
       }
     ],
     "menus": {
@@ -106,7 +116,7 @@
           "group": "navigation"
         },
         {
-          "command": "ros2Panel.toggleParameterServices",
+          "command": "ros2Panel.toggleInternalServices",
           "when": "view == ros2Panel.graph",
           "group": "navigation"
         },
@@ -131,6 +141,10 @@
         },
         {
           "command": "ros2Panel.openService",
+          "when": "false"
+        },
+        {
+          "command": "ros2Panel.openAction",
           "when": "false"
         }
       ],

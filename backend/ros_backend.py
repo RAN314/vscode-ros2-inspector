@@ -22,18 +22,23 @@ import time
 from collections import deque
 
 import rclpy
+from action_msgs.msg import GoalStatusArray
 from builtin_interfaces.msg import Time
+from rclpy.action import ActionClient, get_action_server_names_and_types_by_node
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rosidl_runtime_py.convert import message_to_ordereddict
 from rosidl_runtime_py.set_message import set_message_fields
-from rosidl_runtime_py.utilities import get_message, get_service
+from rosidl_runtime_py.utilities import get_action, get_message, get_service
 
 FLUSH_PERIOD_S = 0.1  # 消息推送与请求处理周期
 STATUS_PERIOD_S = 2.0  # 状态推送周期
 HZ_WINDOW = 50  # 频率统计窗口（消息条数）
 TRUNCATE_LENGTH = 64  # 数组与字符串截断长度，避免图像等大消息刷屏
+# action_msgs/GoalStatus 状态码
+GOAL_STATUS = {0: 'UNKNOWN', 1: 'ACCEPTED', 2: 'EXECUTING', 3: 'CANCELING',
+               4: 'SUCCEEDED', 5: 'CANCELED', 6: 'ABORTED'}
 DEFERRED = object()  # 处理函数返回该值表示稍后在 flush 中响应
 FIRST_PUBLISH_DELAY_S = 0.5  # 新建发布者后单次发布的延迟，等待订阅者完成发现
 
@@ -42,6 +47,13 @@ SUB_QOS = QoSProfile(
     depth=10,
     reliability=ReliabilityPolicy.BEST_EFFORT,
     durability=DurabilityPolicy.VOLATILE,
+)
+
+# 动作状态话题由服务端以 RELIABLE + TRANSIENT_LOCAL 发布，订阅后可立即拿到最新状态。
+STATUS_QOS = QoSProfile(
+    depth=1,
+    reliability=ReliabilityPolicy.RELIABLE,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
 )
 
 
@@ -90,6 +102,23 @@ class TopicPub:
         self.count += 1
 
 
+class ActionWatch:
+    """被动观察一个动作：订阅 _action/status 与 _action/feedback，记录最新一条。"""
+
+    def __init__(self):
+        self.subscriptions = []
+        self.status = None  # 最新未推送的 GoalStatusArray
+        self.feedback = None  # 最新未推送的 FeedbackMessage
+        self.feedback_count = 0  # 累计反馈条数
+
+    def on_status(self, msg):
+        self.status = msg
+
+    def on_feedback(self, msg):
+        self.feedback = msg
+        self.feedback_count += 1
+
+
 class PanelError(Exception):
     """可预期的请求错误，只把消息回传给扩展。"""
 
@@ -121,6 +150,9 @@ class PanelBackend(Node):
         self.pubs = {}  # 话题名 -> TopicPub
         self.srv_clients = {}  # (服务名, 类型) -> Client；避开 Node.clients 属性
         self.calls = []  # 进行中的 PendingCall
+        self.watches = {}  # 动作名 -> ActionWatch
+        self.action_clients = {}  # (动作名, 类型) -> ActionClient
+        self.goals = {}  # 动作名 -> 本后端发出的目标句柄；发送中为 None
         self.handlers = {
             'list_topics': self.list_topics,
             'list_nodes': self.list_nodes,
@@ -134,6 +166,12 @@ class PanelBackend(Node):
             'list_services': self.list_services,
             'service_template': self.service_template,
             'call_service': self.call_service,
+            'list_actions': self.list_actions,
+            'action_template': self.action_template,
+            'watch_action': self.watch_action,
+            'unwatch_action': self.unwatch_action,
+            'send_goal': self.send_goal,
+            'cancel_goal': self.cancel_goal,
         }
         self.create_timer(FLUSH_PERIOD_S, self.flush)
         self.create_timer(STATUS_PERIOD_S, self.push_status)
@@ -164,6 +202,17 @@ class PanelBackend(Node):
             if pub.count != pub.reported:
                 pub.reported = pub.count
                 send({'event': 'published', 'topic': topic, 'count': pub.count})
+        for action, watch in self.watches.items():
+            if watch.status is not None:
+                goals = [{'id': goal_id_hex(s.goal_info.goal_id), 'status': GOAL_STATUS.get(s.status, str(s.status))}
+                         for s in watch.status.status_list]
+                send({'event': 'action_status', 'action': action, 'goals': goals})
+                watch.status = None
+            if watch.feedback is not None:
+                send({'event': 'action_feedback', 'action': action,
+                      'goal_id': goal_id_hex(watch.feedback.goal_id),
+                      'feedback': to_dict(watch.feedback.feedback), 'count': watch.feedback_count})
+                watch.feedback = None
 
     def dispatch(self, line: str):
         req_id = None
@@ -196,6 +245,7 @@ class PanelBackend(Node):
             'publishers': pack(self.get_publisher_names_and_types_by_node(name, ns)),
             'subscribers': pack(self.get_subscriber_names_and_types_by_node(name, ns)),
             'services': pack(self.get_service_names_and_types_by_node(name, ns)),
+            'actions': pack(get_action_server_names_and_types_by_node(self, name, ns)),
         }
 
     def visible_nodes(self):
@@ -310,6 +360,89 @@ class PanelBackend(Node):
             lambda r, ms: {'response': to_dict(r), 'elapsed_ms': ms}, on_timeout))
         return DEFERRED
 
+    def list_actions(self, _req):
+        return self.served(lambda node, ns: get_action_server_names_and_types_by_node(self, node, ns))
+
+    def action_template(self, req):
+        goal = get_action(req['type']).Goal()
+        return fill_time_now(goal, message_to_ordereddict(goal))
+
+    def watch_action(self, req):
+        action = req['action']
+        if action not in self.watches:
+            impl = get_action(req['type']).Impl
+            watch = ActionWatch()
+            watch.subscriptions = [
+                self.create_subscription(GoalStatusArray, f'{action}/_action/status',
+                                         watch.on_status, STATUS_QOS),
+                self.create_subscription(impl.FeedbackMessage, f'{action}/_action/feedback',
+                                         watch.on_feedback, SUB_QOS),
+            ]
+            self.watches[action] = watch
+        return True
+
+    def unwatch_action(self, req):
+        """停止观察；本后端发出的目标仍在执行时一并取消（同 ros2 action send_goal 的 Ctrl+C）。"""
+        action = req['action']
+        watch = self.watches.pop(action, None)
+        for sub in watch.subscriptions if watch else []:
+            self.destroy_subscription(sub)
+        if self.goals.get(action):
+            self.goals[action].cancel_goal_async()
+        return True
+
+    def send_goal(self, req):
+        """发送目标，接受与否由 check_calls 响应；结果以 action_result 事件推送。"""
+        action, action_type = req['action'], req['type']
+        if action in self.goals:
+            raise PanelError('已有目标在执行，请先取消')
+        # 服务端不存在时直接报错，避免目标挂起后在服务端上线时被意外执行。
+        if action not in {a['name'] for a in self.list_actions(req)}:
+            raise PanelError('动作服务端不可用')
+        action_cls = get_action(action_type)
+        goal = self.build_message(action_cls.Goal, req.get('data', {}))
+        client = self.action_clients.get((action, action_type))
+        if client is None:
+            client = ActionClient(self, action_cls, action)
+            self.action_clients[(action, action_type)] = client
+        future = client.send_goal_async(goal)
+        self.goals[action] = None
+        future.add_done_callback(lambda f: f.exception() and self.goals.pop(action, None))
+
+        def on_done(handle, elapsed_ms):
+            if not handle.accepted:
+                self.goals.pop(action, None)
+                return {'accepted': False}
+            self.goals[action] = handle
+            handle.get_result_async().add_done_callback(
+                lambda f: self.on_goal_result(action, handle, f))
+            return {'accepted': True, 'goal_id': goal_id_hex(handle.goal_id), 'elapsed_ms': elapsed_ms}
+
+        def on_timeout():
+            # 销毁客户端以丢弃挂起的目标请求，防止之后被服务端接受而无人跟踪。
+            self.goals.pop(action, None)
+            self.action_clients.pop((action, action_type), None)
+            client.destroy()
+            return '目标请求超时'
+
+        self.calls.append(PendingCall(req['id'], future, float(req.get('timeout', 5)), on_done, on_timeout))
+        return DEFERRED
+
+    def on_goal_result(self, action, handle, future):
+        if self.goals.get(action) is handle:
+            del self.goals[action]
+        response = future.result()
+        send({'event': 'action_result', 'action': action, 'goal_id': goal_id_hex(handle.goal_id),
+              'status': GOAL_STATUS.get(response.status, str(response.status)),
+              'result': to_dict(response.result)})
+
+    def cancel_goal(self, req):
+        handle = self.goals.get(req['action'])
+        if not handle:
+            raise PanelError('没有正在执行的目标')
+        handle.cancel_goal_async()
+        return True
+
     def check_calls(self):
         for call in list(self.calls):
             if call.future.done():
@@ -364,6 +497,11 @@ def fill_time_now(msg, data):
         elif hasattr(field, 'get_fields_and_field_types'):
             fill_time_now(field, data[name])
     return data
+
+
+def goal_id_hex(goal_id) -> str:
+    """目标 UUID 取前 8 位十六进制，便于界面区分。"""
+    return bytes(goal_id.uuid).hex()[:8]
 
 
 def to_dict(msg):

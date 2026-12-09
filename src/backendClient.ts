@@ -20,6 +20,12 @@ export interface PublishedEvent {
   count: number;
 }
 
+/** 后端推送的动作事件：目标状态列表、最新反馈、本后端目标的结果。 */
+export type ActionEvent =
+  | { event: 'action_status'; action: string; goals: { id: string; status: string }[] }
+  | { event: 'action_feedback'; action: string; goal_id: string; feedback: unknown; count: number }
+  | { event: 'action_result'; action: string; goal_id: string; status: string; result: unknown };
+
 /** 后端推送的 ROS 图状态。 */
 export interface StatusEvent {
   event: 'status';
@@ -46,6 +52,7 @@ export class BackendClient implements vscode.Disposable {
 
   private readonly onMessageEmitter = new vscode.EventEmitter<MessageEvent>();
   private readonly onPublishedEmitter = new vscode.EventEmitter<PublishedEvent>();
+  private readonly onActionEmitter = new vscode.EventEmitter<ActionEvent>();
   private readonly onStatusEmitter = new vscode.EventEmitter<StatusEvent>();
   private readonly onExitEmitter = new vscode.EventEmitter<void>();
 
@@ -54,6 +61,9 @@ export class BackendClient implements vscode.Disposable {
 
   /** 发布计数更新到达。 */
   readonly onPublished = this.onPublishedEmitter.event;
+
+  /** 动作状态、反馈或结果到达。 */
+  readonly onAction = this.onActionEmitter.event;
 
   /** 状态更新到达。 */
   readonly onStatus = this.onStatusEmitter.event;
@@ -131,6 +141,7 @@ export class BackendClient implements vscode.Disposable {
     this.stop();
     this.onMessageEmitter.dispose();
     this.onPublishedEmitter.dispose();
+    this.onActionEmitter.dispose();
     this.onStatusEmitter.dispose();
     this.onExitEmitter.dispose();
   }
@@ -147,6 +158,8 @@ export class BackendClient implements vscode.Disposable {
       this.onMessageEmitter.fire(msg);
     } else if (msg.event === 'published') {
       this.onPublishedEmitter.fire(msg);
+    } else if (typeof msg.event === 'string' && msg.event.startsWith('action_')) {
+      this.onActionEmitter.fire(msg);
     } else if (msg.event === 'status') {
       this.onStatusEmitter.fire(msg);
     } else if (typeof msg.id === 'number') {
