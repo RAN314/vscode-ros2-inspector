@@ -28,12 +28,13 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rosidl_runtime_py.convert import message_to_ordereddict
 from rosidl_runtime_py.set_message import set_message_fields
-from rosidl_runtime_py.utilities import get_message
+from rosidl_runtime_py.utilities import get_message, get_service
 
 FLUSH_PERIOD_S = 0.1  # 消息推送与请求处理周期
 STATUS_PERIOD_S = 2.0  # 状态推送周期
 HZ_WINDOW = 50  # 频率统计窗口（消息条数）
 TRUNCATE_LENGTH = 64  # 数组与字符串截断长度，避免图像等大消息刷屏
+DEFERRED = object()  # 处理函数返回该值表示稍后在 flush 中响应
 FIRST_PUBLISH_DELAY_S = 0.5  # 新建发布者后单次发布的延迟，等待订阅者完成发现
 
 # BEST_EFFORT + VOLATILE 可以匹配任意发布者 QoS，代价是收不到 latched 历史消息。
@@ -89,6 +90,22 @@ class TopicPub:
         self.count += 1
 
 
+class PendingCall:
+    """一次进行中的服务调用，由 flush 检查完成或超时后响应。"""
+
+    def __init__(self, req_id, client, future, timeout_s: float):
+        self.req_id = req_id
+        self.client = client
+        self.future = future
+        self.start = time.monotonic()
+        self.deadline = self.start + timeout_s
+        self.elapsed_ms = None  # 完成时刻由回调记录，避免受 flush 周期影响
+        future.add_done_callback(self.on_done)
+
+    def on_done(self, _future):
+        self.elapsed_ms = (time.monotonic() - self.start) * 1000
+
+
 class PanelBackend(Node):
     """处理扩展请求、管理话题订阅并定期推送消息与状态。"""
 
@@ -97,6 +114,8 @@ class PanelBackend(Node):
         self.requests = queue.Queue()
         self.taps = {}  # 话题名 -> TopicTap
         self.pubs = {}  # 话题名 -> TopicPub
+        self.srv_clients = {}  # (服务名, 类型) -> Client；避开 Node.clients 属性
+        self.calls = []  # 进行中的 PendingCall
         self.handlers = {
             'list_topics': self.list_topics,
             'list_nodes': self.list_nodes,
@@ -107,6 +126,9 @@ class PanelBackend(Node):
             'publish': self.publish,
             'stop_publish': self.stop_publish,
             'close_publisher': self.close_publisher,
+            'list_services': self.list_services,
+            'service_template': self.service_template,
+            'call_service': self.call_service,
         }
         self.create_timer(FLUSH_PERIOD_S, self.flush)
         self.create_timer(STATUS_PERIOD_S, self.push_status)
@@ -125,6 +147,7 @@ class PanelBackend(Node):
             if line is None:
                 raise SystemExit
             self.dispatch(line)
+        self.check_calls()
         for topic, tap in self.taps.items():
             if tap.latest is None:
                 continue
@@ -143,7 +166,8 @@ class PanelBackend(Node):
             req = json.loads(line)
             req_id = req.get('id')
             result = self.handlers[req['op']](req)
-            send({'id': req_id, 'result': result})
+            if result is not DEFERRED:
+                send({'id': req_id, 'result': result})
         except Exception as e:  # 请求错误回传给扩展，不中断后端
             send({'id': req_id, 'error': f'{type(e).__name__}: {e}'})
 
@@ -248,6 +272,64 @@ class PanelBackend(Node):
         if pub:
             self.destroy_publisher(pub.publisher)
         return True
+
+    def list_services(self, _req):
+        own = f'/{self.get_name()}/'
+        return [{'name': name, 'types': types}
+                for name, types in self.get_service_names_and_types()
+                if not name.startswith(own)]
+
+    def service_template(self, req):
+        request = get_service(req['type']).Request()
+        return fill_time_now(request, message_to_ordereddict(request))
+
+    def call_service(self, req):
+        """异步调用服务，完成或超时后由 check_calls 响应。"""
+        name, srv_type = req['service'], req['type']
+        srv_cls = get_service(srv_type)
+        request = srv_cls.Request()
+        now = self.get_clock().now().to_msg()
+        for set_stamp in set_message_fields(request, req.get('data', {}),
+                                            expand_header_auto=True, expand_time_now=True):
+            set_stamp(now)
+        client = self.srv_clients.get((name, srv_type))
+        if client is None:
+            client = self.create_client(srv_cls, name)
+            self.srv_clients[(name, srv_type)] = client
+        # 服务尚未就绪时请求会排队，超时后按"服务不可用"报错。
+        future = client.call_async(request)
+        self.calls.append(PendingCall(req['id'], client, future, float(req.get('timeout', 5))))
+        return DEFERRED
+
+    def check_calls(self):
+        for call in list(self.calls):
+            if call not in self.calls:  # 已随同一客户端一起结束
+                continue
+            if call.future.done():
+                exc = call.future.exception()
+                if exc:
+                    send({'id': call.req_id, 'error': f'{type(exc).__name__}: {exc}'})
+                else:
+                    response = message_to_ordereddict(call.future.result(),
+                                                      truncate_length=TRUNCATE_LENGTH)
+                    send({'id': call.req_id,
+                          'result': {'response': response, 'elapsed_ms': call.elapsed_ms}})
+                self.calls.remove(call)
+            elif time.monotonic() > call.deadline:
+                if call.client.service_is_ready():
+                    call.client.remove_pending_request(call.future)
+                    send({'id': call.req_id, 'error': '调用超时'})
+                    self.calls.remove(call)
+                else:
+                    self.drop_client(call.client)
+
+    def drop_client(self, client):
+        """服务不存在时结束该客户端的所有调用并销毁它；客户端也会出现在服务列表中，避免多出假服务。"""
+        for call in [c for c in self.calls if c.client is client]:
+            send({'id': call.req_id, 'error': '服务不可用'})
+            self.calls.remove(call)
+        self.srv_clients = {k: c for k, c in self.srv_clients.items() if c is not client}
+        self.destroy_client(client)
 
     def push_status(self):
         send({'event': 'status',
