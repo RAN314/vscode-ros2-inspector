@@ -32,6 +32,7 @@ export interface StatusEvent {
   domain_id: number;
   node_count: number;
   topic_count: number;
+  signature: number;  // 节点/话题/服务名称集合的签名，变化时刷新侧边栏
 }
 
 /** 话题名与类型列表。 */

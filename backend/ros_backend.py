@@ -19,6 +19,7 @@ import queue
 import sys
 import threading
 import time
+import zlib
 from collections import deque
 
 import rclpy
@@ -33,7 +34,7 @@ from rosidl_runtime_py.set_message import set_message_fields
 from rosidl_runtime_py.utilities import get_action, get_message, get_service
 
 FLUSH_PERIOD_S = 0.1  # 消息推送与请求处理周期
-STATUS_PERIOD_S = 2.0  # 状态推送周期
+STATUS_PERIOD_S = 0.5  # 图变化检查周期；图查询走本地缓存，开销可忽略
 HZ_WINDOW = 50  # 频率统计窗口（消息条数）
 TRUNCATE_LENGTH = 64  # 数组与字符串截断长度，避免图像等大消息刷屏
 # action_msgs/GoalStatus 状态码
@@ -153,6 +154,7 @@ class PanelBackend(Node):
         self.watches = {}  # 动作名 -> ActionWatch
         self.action_clients = {}  # (动作名, 类型) -> ActionClient
         self.goals = {}  # 动作名 -> 本后端发出的目标句柄；发送中为 None
+        self.graph_signature = None  # 上次推送时的图签名，未变化时不推送
         self.handlers = {
             'list_topics': self.list_topics,
             'list_nodes': self.list_nodes,
@@ -482,10 +484,19 @@ class PanelBackend(Node):
         return msg
 
     def push_status(self):
+        """节点、话题或服务的名称集合变化时推送状态，签名供扩展判断是否刷新侧边栏。"""
+        nodes = sorted(join_name(ns, n) for n, ns in self.visible_nodes())
+        topics = sorted(name for name, _ in self.get_topic_names_and_types())
+        services = sorted(name for name, _ in self.get_service_names_and_types())
+        signature = zlib.crc32('\n'.join(nodes + ['|'] + topics + ['|'] + services).encode())
+        if signature == self.graph_signature:
+            return
+        self.graph_signature = signature
         send({'event': 'status',
               'domain_id': int(os.environ.get('ROS_DOMAIN_ID', '0')),
-              'node_count': len(self.visible_nodes()),
-              'topic_count': len(self.get_topic_names_and_types())})
+              'node_count': len(nodes),
+              'topic_count': len(topics),
+              'signature': signature})
 
 
 def fill_time_now(msg, data):

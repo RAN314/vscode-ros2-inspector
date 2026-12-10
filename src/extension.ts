@@ -12,11 +12,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const client = new BackendClient(context.extensionPath, log);
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   const tree = new GraphTreeProvider(client);
-  let lastCounts = '';  // 上次的节点数/话题数，变化时自动刷新侧边栏
 
   const restart = () => {
     setStatusText(status, undefined);
-    lastCounts = '';
     client.start();
     TopicPanel.resubscribeAll(client);
     ActionPanel.rewatchAll(client);
@@ -26,12 +24,9 @@ export function activate(context: vscode.ExtensionContext): void {
     log, client, status,
     vscode.window.registerTreeDataProvider('ros2Panel.graph', tree),
     client.onStatus((s) => {
+      // 后端只在图签名变化时推送，收到即刷新。
       setStatusText(status, s);
-      const counts = `${s.node_count}/${s.topic_count}`;
-      if (counts !== lastCounts) {
-        lastCounts = counts;
-        tree.refresh();
-      }
+      tree.refresh();
     }),
     client.onExit(() => {
       status.text = '$(error) ROS 2 离线';
