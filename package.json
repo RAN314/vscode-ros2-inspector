@@ -2,7 +2,7 @@
   "name": "vscode-ros2-inspector",
   "displayName": "ROS 2 Inspector",
   "description": "ROS 2 运行时面板：侧边栏、话题查看与发布、服务调用、动作观察与目标发送、环境 source、状态栏",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "lihaolan",
   "license": "MIT",
   "repository": {
@@ -114,6 +114,11 @@
         "command": "ros2Panel.openAction",
         "title": "打开动作（内部）",
         "category": "ROS 2"
+      },
+      {
+        "command": "ros2Panel.setDomainId",
+        "title": "切换 Domain ID",
+        "category": "ROS 2"
       }
     ],
     "menus": {
@@ -181,6 +186,16 @@
             "/opt/ros/humble/setup.bash"
           ],
           "markdownDescription": "启动后端前依次 source 的脚本，支持 `${workspaceFolder}`，例如 `${workspaceFolder}/install/setup.bash`。不存在的文件会被跳过。"
+        },
+        "ros2Panel.domainId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0,
+          "maximum": 232,
+          "markdownDescription": "后端使用的 `ROS_DOMAIN_ID`。为空时沿用 VS Code 继承的环境变量；从桌面启动的 VS Code 不会加载 `.bashrc`，建议显式设置。点击状态栏可快速切换。"
         },
         "ros2Panel.python": {
           "type": "string",

@@ -92,7 +92,12 @@ export class BackendClient implements vscode.Disposable {
       .join(' && ');
     this.log.appendLine(`[启动] ${command}`);
 
-    const proc = cp.spawn('bash', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // 配置了 domainId 时覆盖继承的 ROS_DOMAIN_ID；从桌面启动的 VS Code 不会加载 .bashrc。
+    const domainId = config.get<number | null>('domainId', null);
+    const env = domainId === null ? process.env : { ...process.env, ROS_DOMAIN_ID: String(domainId) };
+    this.log.appendLine(`[环境] ROS_DOMAIN_ID=${env.ROS_DOMAIN_ID ?? '未设置（默认 0）'}`);
+
+    const proc = cp.spawn('bash', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'], env });
     this.proc = proc;
     readline.createInterface({ input: proc.stdout! }).on('line', (line) => this.onLine(line));
     proc.stderr!.on('data', (chunk) => this.log.append(chunk.toString()));

@@ -44,6 +44,9 @@ export async function addSetupScript(): Promise<void> {
     }
     file = uris[0].fsPath;
   }
+  if (current.has(file)) {
+    return;
+  }
   await save([...config().get<string[]>(KEY, []), file]);
 }
 

@@ -28,7 +28,7 @@ VS Code 的 ROS 2 运行时面板（Humble）。
   **关闭面板会取消本面板仍在执行的目标**（同 `ros2 action send_goal` 的 Ctrl+C）。其他节点目标的结果无法被动获取。
 - **安全检查**：调用服务或发送目标前先确认服务端存在，不存在立即报错；目标请求超时会销毁客户端丢弃挂起请求，
   避免服务端上线后被意外执行。
-- **状态栏**：显示 `ROS_DOMAIN_ID` 与节点数，点击打开话题选择；后端退出时点击重启。
+- **状态栏**：显示 `ROS_DOMAIN_ID` 与节点数，点击切换 Domain（写入 `ros2Panel.domainId`）；后端退出时点击重启。
 
 ## 架构
 
@@ -44,6 +44,7 @@ extension (TypeScript)  ──stdio JSON-lines──>  backend/ros_backend.py (r
 | 键 | 默认值 | 说明 |
 |---|---|---|
 | `ros2Panel.setupScripts` | `["/opt/ros/humble/setup.bash"]` | 依次 source，支持 `${workspaceFolder}`，不存在的文件跳过 |
+| `ros2Panel.domainId` | `null` | 后端使用的 `ROS_DOMAIN_ID`；为空沿用环境变量。从桌面启动的 VS Code 不加载 `.bashrc`，建议显式设置 |
 | `ros2Panel.python` | `python3` | 后端解释器 |
 
 例如 colcon 工作区：
